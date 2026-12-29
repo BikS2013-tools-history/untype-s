@@ -337,6 +337,8 @@ public enum UntypeStatusToneMap {
 
     public static func accessibility(_ status: String) -> UntypeStatusTone {
         let lower = status.lowercased()
+        // Before "trust": the status without the permission is "not trusted".
+        if lower.contains("not trusted") { return .warn }
         if lower.contains("trust") || lower.contains("granted") || lower.contains("ok") { return .ok }
         if lower.contains("denied") || lower.contains("missing") { return .warn }
         return .off

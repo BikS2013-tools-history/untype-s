@@ -2,6 +2,18 @@
 
 ## Pending Items
 
+### P1 - Four defects and the `ws` advisory corrected in the source (2026-12-27): not in the installed build 112, not tried by hand
+
+Found while porting the app to Rust (`../Untype-2`). All tests pass (736); the new tests fail or crash on the code of build 112, except the one for the literal phrase, which passed before too.
+
+- **Slash end phrase after a Greek phrase** (e.g. `/send` together with `τέλος`): the app stopped with "String index is out of bounds", or missed the marker. The search went on from a string index made before the text was changed. `replaceWithSpace` in `ProtocolMarkerMatcher.swift`, also used by `ProtocolStateMachine.swift`.
+- **A stop during start left the microphone or the provider stream open.** `stop()` had already set the state when it asked whether something was starting. Now `start()` closes what it opened after such a stop (`TranscriptionSessionRuntime.swift`).
+- **A quick press and release on a cold start: the next dictation recorded nothing.** The cancelled session start reset the session that had replaced it. Every start now has a number (`sessionGeneration`) and leaves the model alone when it is not the current one (`NativeUntypeUILauncher.swift`).
+- **"not trusted" Accessibility was shown in green** and counted as granted. `UntypeStatusToneMap.accessibility` gives a warning; the permission label of the main window says "needs ax". The welcome sheet and the main window now also open at launch while the permission is missing.
+- **`ws` 8.21.0 in `agent/`** (GHSA-37g9-w4hg-h9qr, HIGH, memory exhaustion): forced to 8.23.4 with `overrides` in `agent/package.json`. `npm audit`: 0. Remove the override once `@earendil-works/chord` and `pi-ai` ask for 8.23.0 or later.
+
+**To do:** build and install with the production procedure, then the push-to-talk and focused-input check of CLAUDE.md (`focused_input.ok=true` in the latency log), and one quick press and release right after launch followed by a normal dictation.
+
 ### P1 - A meeting recording stopped when its live transcription lost the connection (FR-116): in Mac build 112 (installed 2026-12-12), not tried in a recording
 
 Cause: one Soniox stream per side for the whole meeting, and any error of it stopped the recording (event log 2026-12-09 13:28Z, after 72 minutes). Fix: the recording goes on, the stream is replaced (see FR-116). To do: check in a recording by switching Wi-Fi off for 20 seconds: the overlay must say the live transcript is lost and then back, the event log must have "lost its connection" and "connected again", the transcript must have the line about the gap, and the audio files must cover the whole time. Open: (1) while a side is not connected its audio is not transcribed afterwards either (it is in the audio files; untype studio can transcribe a file); (2) the speakers' numbers of the call restart after a reconnection; (3) the iPhone's meeting recording has its own stream code (`ios/UntypeApp/MeetingTranscriptionStream.swift`) and was not looked at for the same fault; (4) the last recording the user thought had stopped by itself (2026-12-11 16:17) is logged as stopped from the record button, 2.5 s after a hotkey release: not explained.

@@ -418,6 +418,9 @@ final class UntypeUIModel: ObservableObject {
     private var runtime: UntypeRuntimeSession?
     private var sessionTask: Task<Void, Never>?
     private var sessionOwner: UntypeUISessionOwner?
+    /// Which session start is the current one. A start that was given up or
+    /// replaced finds another number and leaves the model alone.
+    private var sessionGeneration = 0
     private var hotkeySessionControl: HotkeySessionControl?
 
     /// Meeting recording (both sides of a call, separate from push-to-talk).
@@ -2380,6 +2383,8 @@ final class UntypeUIModel: ObservableObject {
             sentenceAnchor = nil
             turnContext.setSentence(nil)
         }
+        sessionGeneration += 1
+        let generation = sessionGeneration
         sessionState = "starting"
         isRunning = true
         audioStatus = "waiting"
@@ -2434,7 +2439,10 @@ final class UntypeUIModel: ObservableObject {
                     audioGate: audioGate,
                     transcript: { event in
                         dispatchToUI { [modelBox] in
-                            modelBox.model?.handleTranscript(event)
+                            guard let model = modelBox.model, model.sessionGeneration == generation else {
+                                return
+                            }
+                            model.handleTranscript(event)
                         }
                     },
                     protocolOutput: UIEventTextOutput { line in
@@ -2445,7 +2453,10 @@ final class UntypeUIModel: ObservableObject {
                     diagnosticsOutput: UIEventTextOutput { _ in },
                     eventSink: { event in
                         dispatchToUI { [modelBox] in
-                            modelBox.model?.handleSessionEvent(event, owner: owner)
+                            guard let model = modelBox.model, model.sessionGeneration == generation else {
+                                return
+                            }
+                            model.handleSessionEvent(event, owner: owner)
                         }
                     },
                     focusedInputPreparation: {
@@ -2508,9 +2519,13 @@ final class UntypeUIModel: ObservableObject {
                     },
                     dictionary: sessionWords
                 )
+                try Task.checkCancellation()
                 dispatchToUI { [modelBox] in
-                    modelBox.model?.runtime = runtime
-                    modelBox.model?.appendEvent("diagnostic.info: [untype] starting UI runtime")
+                    guard let model = modelBox.model, model.sessionGeneration == generation else {
+                        return
+                    }
+                    model.runtime = runtime
+                    model.appendEvent("diagnostic.info: [untype] starting UI runtime")
                 }
                 try await runtime.start()
                 if Task.isCancelled {
@@ -2520,16 +2535,22 @@ final class UntypeUIModel: ObservableObject {
             } catch {
                 if Task.isCancelled || error is CancellationError {
                     dispatchToUI { [modelBox] in
-                        modelBox.model?.resetStoppedSessionState(reason: "ui-start-cancelled")
+                        guard let model = modelBox.model, model.sessionGeneration == generation else {
+                            return
+                        }
+                        model.resetStoppedSessionState(reason: "ui-start-cancelled")
                     }
                     return
                 }
                 dispatchToUI { [modelBox] in
-                    modelBox.model?.appendEvent("session.error: \(uiDiagnosticLine(error))")
-                    modelBox.model?.timeline.commitError(uiDiagnosticLine(error))
-                    modelBox.model?.resetStoppedSessionState(reason: "ui-startup-error")
+                    guard let model = modelBox.model, model.sessionGeneration == generation else {
+                        return
+                    }
+                    model.appendEvent("session.error: \(uiDiagnosticLine(error))")
+                    model.timeline.commitError(uiDiagnosticLine(error))
+                    model.resetStoppedSessionState(reason: "ui-startup-error")
                     if owner == .hotkey {
-                        modelBox.model?.hotkeySessionStartFailed(error)
+                        model.hotkeySessionStartFailed(error)
                     }
                 }
             }
@@ -2543,6 +2564,8 @@ final class UntypeUIModel: ObservableObject {
     ) {
         sessionTask?.cancel()
         guard let runtime else {
+            // The start that was cancelled here has nothing left to change.
+            sessionGeneration += 1
             resetStoppedSessionState(reason: reason)
             if restartWarmSessionAfterStop {
                 restartWarmSessionAfterStop = false
@@ -3992,7 +4015,7 @@ private struct UntypeRootView: View {
 
     private var permissionLabel: String {
         let micOK = model.settings.microphoneStatus.lowercased().contains("grant") || model.settings.microphoneStatus.lowercased().contains("ok") || model.settings.microphoneStatus.lowercased().contains("authorized")
-        let axOK = model.settings.accessibilityStatus.lowercased().contains("trust") || model.settings.accessibilityStatus.lowercased().contains("grant") || model.settings.accessibilityStatus.lowercased().contains("ok")
+        let axOK = UntypeStatusToneMap.accessibility(model.settings.accessibilityStatus) == .ok
         if !micOK { return "needs mic" }
         if !axOK { return "needs ax" }
         return "ok"

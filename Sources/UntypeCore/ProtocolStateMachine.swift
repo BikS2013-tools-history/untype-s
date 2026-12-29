@@ -149,9 +149,8 @@ public final class VoiceCommandStateMachine {
 
             switch match.kind {
             case .literalNext:
-                buffer.replaceSubrange(match.start..<match.end, with: " ")
+                searchStart = replaceWithSpace(match.start..<match.end, in: &buffer)
                 literalNextPending = true
-                searchStart = match.start
             case .stateCommand:
                 let consumed = consumeCommandArgs(in: buffer, start: match.end)
                 let action = applyCommand(
@@ -160,8 +159,7 @@ public final class VoiceCommandStateMachine {
                     nextBuffer: removingRange(match.start..<consumed.end, from: buffer)
                 )
                 actions.append(action)
-                buffer.replaceSubrange(match.start..<consumed.end, with: " ")
-                searchStart = match.start
+                searchStart = replaceWithSpace(match.start..<consumed.end, in: &buffer)
             case .sectionEnd:
                 let rawText = normalizePayloadWhitespace(String(buffer[..<match.start]))
                 let after = String(buffer[match.end...])

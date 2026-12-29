@@ -293,3 +293,32 @@ private final class TemporaryDirectory {
         try? FileManager.default.removeItem(at: url)
     }
 }
+
+@Test func aSlashEndPhraseIsFoundRightAfterAGreekPhrase() {
+    let definitions = [MarkerDefinition(kind: .sectionEnd, phrases: ["τέλος", "/send"])]
+
+    #expect(stripMarkersForDisplay("κείμενο τέλος.", definitions: definitions) == "κείμενο .")
+    #expect(stripMarkersForDisplay("κείμενο τέλος/send", definitions: definitions) == "κείμενο")
+}
+
+@Test func aSlashEndPhraseIsFoundRightAfterAGreekLiteralPhraseInTheBuffer() {
+    let operators = OperatorState(refine: false, translate: false, clipboard: false, input: false)
+    let machine = VoiceCommandStateMachine(
+        markers: MarkerConfig(
+            commandPhrase: "εντολή",
+            sectionEndPhrase: "/send",
+            sectionEndAliases: [],
+            sectionCancelPhrase: "ακύρωση",
+            literalNextPhrase: "κυριολεκτικά"
+        ),
+        initialOperators: operators,
+        translationPolicy: .opposite
+    )
+
+    // The literal phrase protects the first /send, so the second one ends the section.
+    let result = machine.processFinal("κυριολεκτικά/send κείμενο /send")
+
+    #expect(result.actions == [
+        .sectionSubmitted(sectionId: "sec_000001", rawText: "/send κείμενο", operators: [])
+    ])
+}

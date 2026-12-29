@@ -228,6 +228,7 @@ public final class TranscriptionSessionRuntime {
             }
         ))
 
+        var connecting = false
         do {
             try protocolController.startSession()
             if startupWasStopped {
@@ -264,15 +265,26 @@ public final class TranscriptionSessionRuntime {
             ))
             audioStarted = true
             if startupWasStopped {
-                await stop(reason: "startup-cancelled")
+                if stopping {
+                    // That stop came before the microphone was open.
+                    await stopAudioSource()
+                } else {
+                    await stop(reason: "startup-cancelled")
+                }
                 return
             }
             diagnostic("[untype] microphone capture started", warning: false)
             diagnostic("[untype] connecting \(options.sttProviderLabel) realtime stream", warning: false)
+            connecting = true
             try await transcriber.start()
             transcriberStarted = true
             if startupWasStopped {
-                await stop(reason: "startup-cancelled")
+                if stopping {
+                    // That stop came before the stream was connected.
+                    await stopTranscriber()
+                } else {
+                    await stop(reason: "startup-cancelled")
+                }
                 return
             }
             diagnostic("[untype] \(options.sttProviderLabel) realtime stream connected", warning: false)
@@ -284,6 +296,10 @@ public final class TranscriptionSessionRuntime {
         } catch {
             record(error)
             await stop(reason: "startup-error")
+            if connecting, !transcriberStarted {
+                // A connection that failed half way may still be open.
+                await stopTranscriber()
+            }
             throw error
         }
     }
@@ -371,26 +387,13 @@ public final class TranscriptionSessionRuntime {
             diagnostic("[untype] shutting down: \(reason)", warning: false)
         }
 
-        if audioStarted || state == .starting {
-            do {
-                try await audioSource.stop()
-            } catch {
-                record(error)
-                if options.verbose {
-                    diagnostic("[untype] mic.stop() error: \(error.localizedDescription)", warning: true)
-                }
-            }
+        // What is still being opened now is closed by start() as soon as it
+        // is open.
+        if audioStarted {
+            await stopAudioSource()
         }
-
-        if transcriberStarted || state == .starting {
-            do {
-                try await transcriber.stop()
-            } catch {
-                record(error)
-                if options.verbose {
-                    diagnostic("[untype] transcriber.stop() error: \(error.localizedDescription)", warning: true)
-                }
-            }
+        if transcriberStarted {
+            await stopTranscriber()
         }
 
         do {
@@ -407,6 +410,28 @@ public final class TranscriptionSessionRuntime {
         protocolController.dispose()
         stopped = true
         transition(to: .stopped, reason: reason)
+    }
+
+    private func stopAudioSource() async {
+        do {
+            try await audioSource.stop()
+        } catch {
+            record(error)
+            if options.verbose {
+                diagnostic("[untype] mic.stop() error: \(error.localizedDescription)", warning: true)
+            }
+        }
+    }
+
+    private func stopTranscriber() async {
+        do {
+            try await transcriber.stop()
+        } catch {
+            record(error)
+            if options.verbose {
+                diagnostic("[untype] transcriber.stop() error: \(error.localizedDescription)", warning: true)
+            }
+        }
     }
 
     public func recordedFailure() -> Error? {

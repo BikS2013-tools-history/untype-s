@@ -93,11 +93,20 @@ public func stripMarkersForDisplay(_ text: String, definitions: [MarkerDefinitio
         let commandEnd = match.kind == .stateCommand
             ? consumeCommandArgs(in: output, start: match.end).end
             : match.end
-        output.replaceSubrange(match.start..<commandEnd, with: " ")
-        searchStart = match.start
+        searchStart = replaceWithSpace(match.start..<commandEnd, in: &output)
     }
 
     return normalizePayloadWhitespace(output)
+}
+
+/// Replaces the range with a space and returns the index of that space.
+/// An index made before the change must not be used after it: it remembers
+/// the width of the character that stood there, so a search from it skips
+/// text, or leaves the string, when that character was not ASCII ("τέλος").
+func replaceWithSpace(_ range: Range<String.Index>, in text: inout String) -> String.Index {
+    let offset = text.utf8.distance(from: text.startIndex, to: range.lowerBound)
+    text.replaceSubrange(range, with: " ")
+    return text.utf8.index(text.startIndex, offsetBy: offset)
 }
 
 public func normalizePayloadWhitespace(_ text: String) -> String {

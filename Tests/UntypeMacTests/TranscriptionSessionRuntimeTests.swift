@@ -794,13 +794,89 @@ private final class CapturingReleaseLatencyLogger: ReleaseLatencyLogWriting, @un
     }
 }
 
+/// Lets a test act while `start` is under way.
+private final class StartPause: @unchecked Sendable {
+    private let reached = AsyncStream<Void>.makeStream()
+    private let released = AsyncStream<Void>.makeStream()
+
+    func pause() async {
+        reached.continuation.yield()
+        for await _ in released.stream { return }
+    }
+
+    func waitUntilReached() async {
+        for await _ in reached.stream { return }
+    }
+
+    func release() {
+        released.continuation.yield()
+    }
+}
+
+private func startingController() -> VoiceAgentProtocolController {
+    VoiceAgentProtocolController(
+        mode: .hybrid,
+        renderer: TranscriptRenderer(output: MemoryOutput(), mode: .append, isTTY: false),
+        writer: JsonlProtocolWriter(output: MemoryOutput()),
+        markers: runtimeMarkers,
+        initialOperators: OperatorState(refine: false, translate: false, clipboard: false, input: false),
+        translationPolicy: .opposite
+    )
+}
+
+@Test func aStopWhileTheMicrophoneOpensClosesIt() async throws {
+    let pause = StartPause()
+    let audio = MockAudioSource()
+    audio.startPause = pause
+    let transcriber = MockTranscriber()
+    let runtime = TranscriptionSessionRuntime(
+        audioSource: audio,
+        transcriber: transcriber,
+        protocolController: startingController()
+    )
+
+    let start = Task { try await runtime.start() }
+    await pause.waitUntilReached()
+    await runtime.stop(reason: "ui-hotkey-release")
+    #expect(!audio.stopped)
+    pause.release()
+    try await start.value
+
+    #expect(audio.stopped)
+    #expect(!transcriber.started)
+}
+
+@Test func aStopWhileTheProviderConnectsClosesTheStream() async throws {
+    let pause = StartPause()
+    let audio = MockAudioSource()
+    let transcriber = MockTranscriber()
+    transcriber.startPause = pause
+    let runtime = TranscriptionSessionRuntime(
+        audioSource: audio,
+        transcriber: transcriber,
+        protocolController: startingController()
+    )
+
+    let start = Task { try await runtime.start() }
+    await pause.waitUntilReached()
+    await runtime.stop(reason: "ui-hotkey-release")
+    #expect(audio.stopped)
+    #expect(!transcriber.stopped)
+    pause.release()
+    try await start.value
+
+    #expect(transcriber.stopped)
+}
+
 private final class MockAudioSource: RuntimeAudioSource {
     private var handlers: AudioSourceEventHandlers?
     var started = false
     var stopped = false
+    var startPause: StartPause?
 
     func start(handlers: AudioSourceEventHandlers) async throws {
         self.handlers = handlers
+        await startPause?.pause()
         started = true
     }
 
@@ -824,12 +900,14 @@ private final class MockTranscriber: RuntimeTranscriber, @unchecked Sendable {
     var finalAfterCommitDelayNanoseconds: UInt64 = 0
     var partialAfterCommit: String?
     var partialAfterCommitDelayNanoseconds: UInt64 = 0
+    var startPause: StartPause?
 
     func setHandlers(_ handlers: TranscriberEventHandlers) {
         self.handlers = handlers
     }
 
     func start() async throws {
+        await startPause?.pause()
         started = true
     }
 
