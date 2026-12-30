@@ -1,16 +1,13 @@
-# Builds the untype user guide deck (deck/untype-deck.html) from its sources and publishes it as the
-# repository's GitHub Pages site whenever anything under deck/ changes on the `deck` branch.
-#
-# The site is https://biks2013-tools.github.io/untype-s/ — index.html is the self-contained deck.
-# The build runs the scripts in deck/tools/deck-kit.
-# The PDF is not rebuilt here.
-name: Deploy deck to GitHub Pages
+# The untype user guide moved to the branch `deck` of biks2013-tools/untype
+# (https://biks2013-tools.github.io/untype/). This site, https://biks2013-tools-history.github.io/untype-s/,
+# only leads there. The deck/ folder of this branch is the guide of build 87, as it was.
+name: Lead to the new address of the guide
 
 on:
   push:
     branches: [deck]
     paths:
-      - deck/**
+      - redirect/**
       - .github/workflows/deploy-deck.yml
   workflow_dispatch:
 
@@ -28,15 +25,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Build the deck HTML
-        run: ./deck/build.sh --no-pdf
       - name: Assemble the site
         run: |
           mkdir -p _site
-          cp deck/untype-deck.html _site/index.html
+          cp redirect/index.html _site/index.html
           touch _site/.nojekyll
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
